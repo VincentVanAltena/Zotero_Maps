@@ -7,10 +7,10 @@
 </head>
 <body>
 
-  <!-- ── Toolbar (left sidebar — exact Cover Shelf structure) ─────────── -->
+  <!-- ── Toolbar (left sidebar) ───────────────────────────────────────── -->
   <div id="toolbar">
 
-    <!-- View mode — ORDER: Markers, Clusters, Heatmap -->
+    <!-- View mode -->
     <span class="ctrl-label">View</span>
 
     <button id="btn-markers" class="view-btn active" title="Show individual markers">
@@ -23,35 +23,9 @@
       <span>Clusters</span>
     </button>
 
-    <button id="btn-heatmap" class="view-btn" title="Show density heatmap">
-      <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" opacity=".4"/><circle cx="8" cy="8" r="3.5" fill="none" opacity=".6"/><circle cx="8" cy="8" r="1.5"/></svg>
-      <span>Heatmap</span>
-    </button>
-
     <span class="toolbar-sep"></span>
 
-    <!-- Basemap — cs-select dropdown (Cover Shelf pattern) -->
-    <span class="ctrl-label">Basemap</span>
-    <div class="cs-select" id="basemapSel" data-value="osm">
-      <button class="cs-select-btn" type="button">
-        <span class="cs-select-label">OSM Standard</span>
-        <svg viewBox="0 0 10 6"><path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>
-      </button>
-      <ul class="cs-select-list">
-        <li data-value="osm">OSM Standard</li>
-        <li data-value="osm_hot">OSM Humanitarian</li>
-        <li data-value="carto_light">Carto Light</li>
-        <li data-value="carto_dark">Carto Dark</li>
-        <li data-value="stamen_toner">Stamen Toner</li>
-        <li data-value="stamen_wc">Stamen Watercolor</li>
-        <li data-value="nl_kadaster">NL Kadaster</li>
-        <li data-value="esri_imagery">ESRI Imagery</li>
-      </ul>
-    </div>
-
-    <span class="toolbar-sep"></span>
-
-    <!-- Geocoder — cs-select dropdown (Cover Shelf pattern) -->
+    <!-- Geocoder -->
     <span class="ctrl-label">Geocoder</span>
     <div class="cs-select" id="geocoderSel" data-value="none">
       <button class="cs-select-btn" type="button">

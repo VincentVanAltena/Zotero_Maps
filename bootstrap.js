@@ -218,18 +218,14 @@ function _setupPage(zoteroWin, mapsWin) {
   bdoc._zm2Items   = [];
   bdoc._zm2Overlays = {};
 
-  // View mode buttons (order: Markers, Clusters, Heatmap)
-  ["markers", "clusters", "heatmap"].forEach(mode => {
+  // View mode buttons
+  ["markers", "clusters"].forEach(mode => {
     bdoc.getElementById("btn-" + mode)?.addEventListener("click", () => {
       bdoc.querySelectorAll(".view-btn").forEach(b => b.classList.remove("active"));
       bdoc.getElementById("btn-" + mode).classList.add("active");
       _renderMap(bdoc, mode);
     });
   });
-
-  // Basemap
-  bdoc.getElementById("basemapSel").addEventListener("change", e =>
-    _switchBasemap(bdoc, e.target.value));
 
   // Geocoder — restore saved pref
   const geoSel = bdoc.getElementById("geocoderSel");
@@ -272,6 +268,48 @@ async function _loadItems(zoteroWin, mapsWin) {
 
 // ── Coordinate extraction ──────────────────────────────────────────────────────
 
+// Try to read coordinates from a per-item GeoJSON file named
+// <ZoteroID>_<PublisherPlace>.json stored alongside the item's attachments.
+async function _extractCoordsFromGeoJSON(item) {
+  try {
+    const place = String(item.getField?.("place") || "")
+      .trim().replace(/[/\\:*?"<>|]/g, "_").replace(/\s+/g, "_");
+    const filename = item.id + (place ? "_" + place : "") + ".json";
+
+    // Look for an attachment whose path ends with our filename
+    const attachments = item.getAttachments ? item.getAttachments() : [];
+    for (const attID of attachments) {
+      const att = await Zotero.Items.getAsync(attID);
+      if (!att) continue;
+      const attPath = att.getFilePath?.();
+      if (!attPath) continue;
+      // Build candidate path in same directory as attachment
+      const dir = attPath.substring(0, Math.max(attPath.lastIndexOf("/"), attPath.lastIndexOf("\\")) + 1);
+      const candidatePath = dir + filename;
+      try {
+        const text = await IOUtils.readUTF8(candidatePath);
+        const gj = JSON.parse(text);
+        // Accept FeatureCollection or single Feature or Point geometry
+        let coords = null;
+        if (gj.type === "FeatureCollection" && gj.features?.length) {
+          coords = gj.features[0].geometry?.coordinates;
+        } else if (gj.type === "Feature") {
+          coords = gj.geometry?.coordinates;
+        } else if (gj.type === "Point") {
+          coords = gj.coordinates;
+        }
+        if (coords && coords.length >= 2) {
+          const lat = +coords[1], lon = +coords[0];
+          if (_vLL([lat, lon])) return [lat, lon];
+        }
+      } catch(_) {} // file not found or unreadable — continue
+    }
+  } catch(e) {
+    Zotero.debug("[ZoteroMaps2] GeoJSON probe error: " + e);
+  }
+  return null;
+}
+
 function _extractCoords(item) {
   const extra = String(item.getField?.("extra") || "");
   let c = _parseGeo(extra);
@@ -303,6 +341,9 @@ function _extractYear(item) {
 // ── Geocoding ──────────────────────────────────────────────────────────────────
 
 async function _ensureCoords(item) {
+  // 1. Per-item GeoJSON file (ZoteroID_PublisherPlace.json)
+  const gj = await _extractCoordsFromGeoJSON(item); if (gj) return gj;
+  // 2. Extra field / Tags
   const ex = _extractCoords(item); if (ex) return ex;
   let gc = "none";
   try { gc = Zotero.Prefs.get(PREF_NS+"geocoder",true)||"none"; } catch(_) {}
@@ -356,8 +397,9 @@ function _switchBasemap(bdoc,key) { const mw=bdoc.getElementById("mapFrame").con
 
 function _importOverlay(bdoc, zoteroWin) {
   try {
+    const win = _fpWindow();
     const fp=Components.classes["@mozilla.org/filepicker;1"].createInstance(Components.interfaces.nsIFilePicker);
-    fp.init(zoteroWin,"Select a GeoJSON file",Components.interfaces.nsIFilePicker.modeOpen);
+    fp.init(win.browsingContext,"Select a GeoJSON file",Components.interfaces.nsIFilePicker.modeOpen);
     fp.appendFilter("GeoJSON","*.geojson; *.json");
     fp.open(async rv => {
       if (rv!==Components.interfaces.nsIFilePicker.returnOK) return;
@@ -398,17 +440,27 @@ function _refreshOverlayList(bdoc) {
 // ── Exports ────────────────────────────────────────────────────────────────────
 
 async function _exportGeoJSON(bdoc, zoteroWin) {
-  _setStatus(bdoc,"Exporting GeoJSON…");
-  const features=[];
-  for (const item of (bdoc._zm2Items||[])) {
+  _setStatus(bdoc, "Exporting GeoJSON…");
+  const features = [];
+  for (const item of (bdoc._zm2Items || [])) {
     if (!item.isRegularItem?.()) continue;
-    const coords=_extractCoords(item); if (!coords) continue;
-    features.push({type:"Feature",geometry:{type:"Point",coordinates:[coords[1],coords[0]]},
-      properties:{zoteroItemID:item.id,zoteroKey:item.key,title:String(item.getField?.("title")||""),
-        year:_extractYear(item),place:String(item.getField?.("place")||""),authors:String(item.getField?.("firstCreator")||"")}});
+    const coords = await _ensureCoords(item); if (!coords) continue;
+    features.push({
+      type: "Feature",
+      geometry: { type: "Point", coordinates: [coords[1], coords[0]] },
+      properties: {
+        zoteroItemID: item.id,
+        zoteroKey:    item.key,
+        title:        String(item.getField?.("title") || ""),
+        year:         _extractYear(item),
+        place:        String(item.getField?.("place") || ""),
+        authors:      String(item.getField?.("firstCreator") || ""),
+      }
+    });
   }
-  await _saveFile(JSON.stringify({type:"FeatureCollection",features},null,2),"zotero-maps-export.geojson",zoteroWin);
-  _setStatus(bdoc,features.length+" items exported as GeoJSON");
+  const json = JSON.stringify({ type: "FeatureCollection", features }, null, 2);
+  const saved = await _saveGeoJSONFile(json, "zotero-maps-export.geojson", zoteroWin);
+  _setStatus(bdoc, saved ? features.length + " items exported as GeoJSON" : "Export cancelled");
 }
 
 async function _exportWebmap(bdoc, zoteroWin) {
@@ -469,19 +521,71 @@ if(D.features.length){try{map.fitBounds(L.latLngBounds(D.features.map(f=>[f.geom
 </script></body></html>`;
 }
 
-async function _saveFile(content, defaultName, zoteroWin) {
+// Returns the correct window reference for nsIFilePicker.init in Zotero 9
+function _fpWindow() {
+  return Services.wm.getMostRecentWindow("zotero:main")
+      || Services.wm.getMostRecentWindow(null);
+}
+
+// Save a GeoJSON string via a native Save As dialog. Returns true on success.
+async function _saveGeoJSONFile(content, defaultName, _unused) {
   return new Promise(resolve => {
     try {
-      const fp=Components.classes["@mozilla.org/filepicker;1"].createInstance(Components.interfaces.nsIFilePicker);
-      fp.init(zoteroWin,"Save as",Components.interfaces.nsIFilePicker.modeSave);
-      fp.appendFilter("Files","*.html; *.geojson; *.json");
-      fp.defaultString=defaultName;
+      const win = _fpWindow();
+      const fp = Components.classes["@mozilla.org/filepicker;1"]
+                   .createInstance(Components.interfaces.nsIFilePicker);
+      fp.init(win.browsingContext, "Save GeoJSON", Components.interfaces.nsIFilePicker.modeSave);
+      fp.appendFilter("GeoJSON files", "*.geojson; *.json");
+      fp.appendFilters(Components.interfaces.nsIFilePicker.filterAll);
+      fp.defaultString = defaultName;
+      fp.defaultExtension = "geojson";
       fp.open(async rv => {
-        if (rv===Components.interfaces.nsIFilePicker.returnOK||rv===Components.interfaces.nsIFilePicker.returnReplace) {
-          try { await IOUtils.writeUTF8(fp.file.path,content); } catch(e) {}
+        const OK = Components.interfaces.nsIFilePicker.returnOK;
+        const REPLACE = Components.interfaces.nsIFilePicker.returnReplace;
+        if (rv === OK || rv === REPLACE) {
+          try {
+            await IOUtils.writeUTF8(fp.file.path, content);
+            resolve(true);
+          } catch(e) {
+            Zotero.debug("[ZoteroMaps2] GeoJSON write error: " + e);
+            resolve(false);
+          }
+        } else {
+          resolve(false);
+        }
+      });
+    } catch(e) {
+      Zotero.debug("[ZoteroMaps2] FilePicker error: " + e);
+      resolve(false);
+    }
+  });
+}
+
+// Generic file save (used for webmap HTML export)
+async function _saveFile(content, defaultName, _unused) {
+  return new Promise(resolve => {
+    try {
+      const win = _fpWindow();
+      const fp = Components.classes["@mozilla.org/filepicker;1"]
+                   .createInstance(Components.interfaces.nsIFilePicker);
+      fp.init(win.browsingContext, "Save as", Components.interfaces.nsIFilePicker.modeSave);
+      fp.appendFilter("HTML files", "*.html");
+      fp.appendFilters(Components.interfaces.nsIFilePicker.filterAll);
+      fp.defaultString = defaultName;
+      fp.defaultExtension = "html";
+      fp.open(async rv => {
+        const OK = Components.interfaces.nsIFilePicker.returnOK;
+        const REPLACE = Components.interfaces.nsIFilePicker.returnReplace;
+        if (rv === OK || rv === REPLACE) {
+          try { await IOUtils.writeUTF8(fp.file.path, content); } catch(e) {
+            Zotero.debug("[ZoteroMaps2] webmap write error: " + e);
+          }
         }
         resolve();
       });
-    } catch(e) { resolve(); }
+    } catch(e) {
+      Zotero.debug("[ZoteroMaps2] FilePicker error: " + e);
+      resolve();
+    }
   });
 }

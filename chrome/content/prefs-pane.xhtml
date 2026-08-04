@@ -1,0 +1,78 @@
+<vbox xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul"
+      xmlns:html="http://www.w3.org/1999/xhtml"
+      style="padding: 16px 20px; max-width: 560px;">
+
+  <html:h2 style="font-size:14px; margin:0 0 16px; padding-bottom:8px; border-bottom:1px solid var(--color-border,#ddd); color:#2f6eb5;">Zotero Maps 2 — Preferences</html:h2>
+
+  <!-- Map engine -->
+  <html:div style="margin-bottom:18px;">
+    <html:span style="display:block; font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:#888; margin:0 0 8px;">Map engine</html:span>
+    <html:div style="display:flex; align-items:center; margin-bottom:9px; gap:10px;">
+      <html:label for="zm2-engine" style="flex:0 0 190px; font-size:13px;">Map engine</html:label>
+      <html:select id="zm2-engine" style="flex:1; padding:3px 7px; border:1px solid var(--color-border,#ccc); border-radius:4px; font-size:13px;">
+        <html:option value="leaflet">Leaflet (recommended, offline)</html:option>
+        <html:option value="maplibre">MapLibre GL (experimental)</html:option>
+      </html:select>
+    </html:div>
+  </html:div>
+
+  <!-- Default display -->
+  <html:div style="margin-bottom:18px;">
+    <html:span style="display:block; font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:#888; margin:0 0 8px;">Default display</html:span>
+    <html:div style="display:flex; align-items:center; margin-bottom:9px; gap:10px;">
+      <html:label for="zm2-view" style="flex:0 0 190px; font-size:13px;">Default view mode</html:label>
+      <html:select id="zm2-view" style="flex:1; padding:3px 7px; border:1px solid var(--color-border,#ccc); border-radius:4px; font-size:13px;">
+        <html:option value="clusters">Clusters (recommended)</html:option>
+        <html:option value="markers">Markers</html:option>
+        <html:option value="heatmap">Heatmap</html:option>
+      </html:select>
+    </html:div>
+  </html:div>
+
+  <!-- Geocoding -->
+  <html:div style="margin-bottom:18px;">
+    <html:span style="display:block; font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:#888; margin:0 0 8px;">Geocoding</html:span>
+    <html:div style="display:flex; align-items:center; margin-bottom:9px; gap:10px;">
+      <html:label for="zm2-geocoder" style="flex:0 0 190px; font-size:13px;">Geocoder</html:label>
+      <html:select id="zm2-geocoder" style="flex:1; padding:3px 7px; border:1px solid var(--color-border,#ccc); border-radius:4px; font-size:13px;">
+        <html:option value="none">None (privacy-friendly)</html:option>
+        <html:option value="nominatim">Nominatim — OpenStreetMap</html:option>
+        <html:option value="photon">Photon — Komoot</html:option>
+      </html:select>
+    </html:div>
+    <html:p style="font-size:11px; color:#888; margin:-5px 0 9px 200px;">Geocoding sends place names to an external server.</html:p>
+    <html:div style="background:#e3f2fd; border:1px solid #90caf9; border-radius:5px; padding:8px 12px; font-size:11px; color:#1565c0; margin-top:6px;">
+      <html:strong>Add coordinates manually (Extra field):</html:strong><html:br/>
+      <html:code style="font-family:monospace; font-size:12px;">geo: 52.3728, 4.8936</html:code><html:br/>
+      <html:code style="font-family:monospace; font-size:12px;">lat: 52.3728&#160;&#160;lon: 4.8936</html:code><html:br/>
+      <html:code style="font-family:monospace; font-size:12px;">coordinates: 52.3728, 4.8936</html:code>
+    </html:div>
+  </html:div>
+
+  <!-- Behaviour -->
+  <html:div style="margin-bottom:18px;">
+    <html:span style="display:block; font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:#888; margin:0 0 8px;">Behaviour</html:span>
+    <html:div style="display:flex; align-items:center; margin-bottom:9px; gap:10px;">
+      <html:label style="font-size:13px;"><html:input type="checkbox" id="zm2-tags" style="width:15px; height:15px;"/>&#160;Read coordinates from tags</html:label>
+    </html:div>
+    <html:div style="display:flex; align-items:center; margin-bottom:9px; gap:10px;">
+      <html:label style="font-size:13px;"><html:input type="checkbox" id="zm2-autofit" style="width:15px; height:15px;"/>&#160;Auto-fit map on load</html:label>
+    </html:div>
+    <html:div style="display:flex; align-items:center; margin-bottom:9px; gap:10px;">
+      <html:label for="zm2-speed" style="flex:0 0 190px; font-size:13px;">Animation speed (ms/year)</html:label>
+      <html:input type="number" id="zm2-speed" min="100" max="5000" step="100" value="600" style="width:90px; padding:3px 7px; border:1px solid var(--color-border,#ccc); border-radius:4px; font-size:13px;"/>
+    </html:div>
+  </html:div>
+
+  <!-- Cache -->
+  <html:div style="margin-bottom:18px;">
+    <html:span style="display:block; font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:#888; margin:0 0 8px;">Cache</html:span>
+    <html:div style="display:flex; align-items:center; gap:10px;">
+      <html:label style="flex:0 0 190px; font-size:13px;">Geocoding cache</html:label>
+      <html:button id="zm2-clear-cache" style="padding:4px 12px; font-size:12px; cursor:pointer; border:1px solid #ccc; border-radius:4px; background:#f5f5f5;">Clear cache</html:button>
+    </html:div>
+  </html:div>
+
+  <html:div id="zm2-status" style="margin-top:10px; padding:5px 10px; border-radius:4px; font-size:12px;"></html:div>
+
+</vbox>

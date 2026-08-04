@@ -20,9 +20,10 @@ function startup({ id, version, rootURI }, reason) {
   ]);
   Zotero.PreferencePanes.register({
     pluginID: "zotero-maps2@vincent.nl",
-    src:      rootURI + "chrome/content/prefs.xhtml",
+    src:      rootURI + "chrome/content/prefs-pane.xhtml",
     label:    "Zotero Maps 2",
     image:    rootURI + "chrome/content/icons/icon.svg",
+    scripts:  [rootURI + "chrome/content/prefs-script.js"],
   });
   _setDefaultPrefs();
   for (let win of Services.wm.getEnumerator("navigator:browser")) _addMenuAndToolbar(win);

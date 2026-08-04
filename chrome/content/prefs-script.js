@@ -1,68 +1,101 @@
-// prefs-script.js — external script for Zotero preferences pane
+// prefs-script.js — geladen via scripts[] in PreferencePanes.register()
+// Draait in de preferences window scope; gebruikt MutationObserver om te wachten op pane DOM.
+
 (function () {
-  var Z = window.Zotero || window.opener && window.opener.Zotero || window.parent && window.parent.Zotero;
+  "use strict";
+
   var NS = "extensions.zotero-maps2.";
 
-  function get(k)   { try { return Z && Z.Prefs.get(NS + k, true); } catch(_){ return null; } }
-  function set(k,v) { try { Z && Z.Prefs.set(NS + k, v, true); }    catch(e){ flash("Error: " + e.message, "err"); } }
+  function getPref(key, fallback) {
+    try {
+      var b = Services.prefs.getBranch(NS);
+      var t = b.getPrefType(key);
+      if (t === 32)  return b.getStringPref(key, String(fallback != null ? fallback : ""));
+      if (t === 128) return b.getBoolPref(key, false);
+      if (t === 64)  return b.getIntPref(key, 0);
+      return fallback != null ? fallback : "";
+    } catch (e) { Zotero.debug("[ZoteroMaps2] getPref err: " + e); return fallback != null ? fallback : ""; }
+  }
 
-  function flash(msg, type) {
+  function setPref(key, val) {
+    try {
+      Services.prefs.getBranch(NS).setStringPref(key, String(val));
+    } catch (e) { Zotero.debug("[ZoteroMaps2] setPref err: " + e); }
+  }
+
+  function flash(msg, ok) {
     var el = document.getElementById("zm2-status");
     if (!el) return;
     el.textContent = msg;
-    el.className = type;
-    setTimeout(function(){ el.className = ""; }, 2800);
+    el.style.cssText = ok
+      ? "margin-top:10px;padding:5px 10px;border-radius:4px;font-size:12px;background:#e8f5e9;color:#2e7d32;"
+      : "margin-top:10px;padding:5px 10px;border-radius:4px;font-size:12px;background:#fce4ec;color:#c62828;";
+    setTimeout(function () { el.style.cssText = "margin-top:10px;padding:5px 10px;border-radius:4px;font-size:12px;"; el.textContent = ""; }, 2800);
   }
 
-  function init() {
+  function initForm() {
     var selects = {
-      "p-engine":  { key: "mapEngine",   def: "leaflet"   },
-      "p-view":    { key: "defaultView", def: "clusters"  },
-      "p-geocoder":{ key: "geocoder",    def: "none"      },
-      "p-speed":   { key: "animSpeed",   def: "600"       },
+      "zm2-engine":  { key: "mapEngine",   def: "leaflet"  },
+      "zm2-view":    { key: "defaultView",  def: "clusters" },
+      "zm2-geocoder":{ key: "geocoder",     def: "none"     },
     };
-    Object.keys(selects).forEach(function(id) {
+    Object.keys(selects).forEach(function (id) {
       var cfg = selects[id];
       var el  = document.getElementById(id);
       if (!el) return;
-      var v = get(cfg.key);
-      el.value = (v !== null && v !== undefined) ? v : cfg.def;
-      el.addEventListener("change", function() { set(cfg.key, el.value); flash("Saved", "ok"); });
+      var v = getPref(cfg.key, cfg.def);
+      el.value = v;
+      el.addEventListener("change", function () { setPref(cfg.key, el.value); flash("Saved", true); });
     });
 
+    var speedEl = document.getElementById("zm2-speed");
+    if (speedEl) {
+      speedEl.value = getPref("animSpeed", "600");
+      speedEl.addEventListener("change", function () { setPref("animSpeed", speedEl.value); flash("Saved", true); });
+    }
+
     var checks = {
-      "p-tags":    { key: "checkTags", def: true },
-      "p-autofit": { key: "autoFit",   def: true },
+      "zm2-tags":    { key: "checkTags", def: true },
+      "zm2-autofit": { key: "autoFit",   def: true },
     };
-    Object.keys(checks).forEach(function(id) {
+    Object.keys(checks).forEach(function (id) {
       var cfg = checks[id];
       var el  = document.getElementById(id);
       if (!el) return;
-      var v = get(cfg.key);
-      el.checked = (v !== null && v !== undefined) ? (v === true || v === "true") : cfg.def;
-      el.addEventListener("change", function() { set(cfg.key, el.checked); flash("Saved", "ok"); });
+      var v = getPref(cfg.key, cfg.def);
+      el.checked = (v === true || v === "true");
+      el.addEventListener("change", function () { setPref(cfg.key, String(el.checked)); flash("Saved", true); });
     });
 
-    var clearBtn = document.getElementById("p-clear-cache");
+    var clearBtn = document.getElementById("zm2-clear-cache");
     if (clearBtn) {
-      clearBtn.addEventListener("click", function() {
+      clearBtn.addEventListener("click", function () {
         var n = 0;
         try {
-          var branch = Components.classes["@mozilla.org/preferences-service;1"]
-            .getService(Components.interfaces.nsIPrefService)
-            .getBranch(NS + "geocache.");
-          branch.getChildList("", {}).forEach(function(k) {
-            try { branch.clearUserPref(k); n++; } catch(_) {}
+          var branch = Services.prefs.getBranch(NS + "geocache.");
+          branch.getChildList("", {}).forEach(function (k) {
+            try { branch.clearUserPref(k); n++; } catch (_) {}
           });
-        } catch(e) {}
-        flash("Cache cleared (" + n + " entries)", "ok");
+        } catch (e) { Zotero.debug("[ZoteroMaps2] clear cache err: " + e); }
+        flash("Cache cleared (" + n + " entries)", true);
       });
     }
+
+    Zotero.debug("[ZoteroMaps2] prefs pane initialized");
   }
 
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", init);
-  } else {
-    init();
+  // Wacht op pane DOM via MutationObserver
+  var obs = new MutationObserver(function (_, o) {
+    if (document.getElementById("zm2-engine")) {
+      o.disconnect();
+      initForm();
+    }
+  });
+  obs.observe(document.documentElement, { childList: true, subtree: true });
+
+  // Check meteen voor het geval de DOM er al is
+  if (document.getElementById("zm2-engine")) {
+    obs.disconnect();
+    initForm();
   }
 })();

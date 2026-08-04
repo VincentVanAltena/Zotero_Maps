@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<box xmlns="http://www.mozilla.org/keymaster/gatekeeper/there.is.only.xul" flex="1">
+  <browser id="zotero-maps2-prefs-browser"
+           type="content"
+           flex="1"
+           src="chrome://zotero-maps2/content/prefs.xhtml"
+           disablehistory="true"/>
+</box>

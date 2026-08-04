@@ -1,0 +1,204 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <title>Zotero Maps 2 Preferences</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 13px;
+      padding: 16px 20px;
+      color: var(--color-text-primary, #333);
+      background: var(--color-background, #fff);
+      max-width: 560px;
+    }
+    h2 {
+      font-size: 14px; margin: 0 0 16px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--color-border, #ddd);
+      color: #2f6eb5;
+    }
+    .section { margin-bottom: 18px; }
+    .section h3 {
+      font-size: 10px; text-transform: uppercase;
+      letter-spacing: .06em; color: #888;
+      margin: 0 0 8px;
+    }
+    .field {
+      display: flex; align-items: center;
+      margin-bottom: 9px; gap: 10px;
+    }
+    .field label { flex: 0 0 190px; font-size: 13px; }
+    .field select, .field input[type="number"] {
+      flex: 1; padding: 3px 7px;
+      border: 1px solid var(--color-border, #ccc);
+      border-radius: 4px; font-size: 13px;
+      background: var(--color-background, #fff);
+      color: var(--color-text-primary, #333);
+    }
+    .field input[type="checkbox"] { width: 15px; height: 15px; }
+    .hint {
+      font-size: 11px; color: #888;
+      margin: -5px 0 9px 200px;
+    }
+    .info {
+      background: #e3f2fd; border: 1px solid #90caf9;
+      border-radius: 5px; padding: 8px 12px;
+      font-size: 11px; color: #1565c0; margin-top: 6px;
+    }
+    .info code { font-family: monospace; font-size: 12px; }
+    button.action {
+      padding: 4px 12px; font-size: 12px; cursor: pointer;
+      border: 1px solid #ccc; border-radius: 4px; background: #f5f5f5;
+    }
+    #zm2-status {
+      margin-top: 10px; padding: 5px 10px; border-radius: 4px;
+      font-size: 12px; display: none;
+    }
+    #zm2-status.ok  { background: #e8f5e9; color: #2e7d32; display: block; }
+    #zm2-status.err { background: #fce4ec; color: #c62828; display: block; }
+  </style>
+</head>
+<body>
+  <h2>Zotero Maps 2 &#x2014; Preferences</h2>
+
+  <div class="section">
+    <h3>Map engine</h3>
+    <div class="field">
+      <label for="p-engine">Map engine</label>
+      <select id="p-engine">
+        <option value="leaflet">Leaflet (recommended, offline)</option>
+        <option value="maplibre">MapLibre GL (experimental)</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="section">
+    <h3>Default display</h3>
+    <div class="field">
+      <label for="p-view">Default view mode</label>
+      <select id="p-view">
+        <option value="clusters">Clusters (recommended)</option>
+        <option value="markers">Markers</option>
+        <option value="heatmap">Heatmap</option>
+      </select>
+    </div>
+  </div>
+
+  <div class="section">
+    <h3>Geocoding</h3>
+    <div class="field">
+      <label for="p-geocoder">Geocoder</label>
+      <select id="p-geocoder">
+        <option value="none">None (privacy-friendly)</option>
+        <option value="nominatim">Nominatim &#x2014; OpenStreetMap</option>
+        <option value="photon">Photon &#x2014; Komoot</option>
+      </select>
+    </div>
+    <p class="hint">Geocoding sends place names to an external server.</p>
+    <div class="info">
+      <strong>Add coordinates manually (Extra field):</strong><br/>
+      <code>geo: 52.3728, 4.8936</code><br/>
+      <code>lat: 52.3728&#160;&#160;lon: 4.8936</code><br/>
+      <code>coordinates: 52.3728, 4.8936</code>
+    </div>
+  </div>
+
+  <div class="section">
+    <h3>Behaviour</h3>
+    <div class="field">
+      <label><input type="checkbox" id="p-tags"/>&#160;Read coordinates from tags</label>
+    </div>
+    <div class="field">
+      <label><input type="checkbox" id="p-autofit"/>&#160;Auto-fit map on load</label>
+    </div>
+    <div class="field">
+      <label for="p-speed">Animation speed (ms/year)</label>
+      <input type="number" id="p-speed" min="100" max="5000" step="100" value="600" style="width:90px;flex:none;"/>
+    </div>
+  </div>
+
+  <div class="section">
+    <h3>Cache</h3>
+    <div class="field">
+      <label>Geocoding cache</label>
+      <button class="action" id="p-clear-cache">Clear cache</button>
+    </div>
+  </div>
+
+  <div id="zm2-status"></div>
+
+  <script type="application/javascript"><![CDATA[
+  (function () {
+    var Z = window.Zotero
+         || (window.opener  && window.opener.Zotero)
+         || (window.parent  && window.parent.Zotero);
+    var NS = "extensions.zotero-maps2.";
+
+    function get(k)   { try { return Z && Z.Prefs.get(NS + k, true); } catch(_){ return null; } }
+    function set(k,v) { try { Z && Z.Prefs.set(NS + k, v, true); }    catch(e){ flash("Error: " + e.message, "err"); } }
+
+    function flash(msg, type) {
+      var el = document.getElementById("zm2-status");
+      if (!el) return;
+      el.textContent = msg;
+      el.className = type;
+      setTimeout(function(){ el.className = ""; }, 2800);
+    }
+
+    function init() {
+      var selects = {
+        "p-engine":  { key: "mapEngine",   def: "leaflet"  },
+        "p-view":    { key: "defaultView",  def: "clusters" },
+        "p-geocoder":{ key: "geocoder",     def: "none"     },
+        "p-speed":   { key: "animSpeed",    def: "600"      },
+      };
+      Object.keys(selects).forEach(function(id) {
+        var cfg = selects[id];
+        var el  = document.getElementById(id);
+        if (!el) return;
+        var v = get(cfg.key);
+        el.value = (v !== null && v !== undefined) ? v : cfg.def;
+        el.addEventListener("change", function() { set(cfg.key, el.value); flash("Saved", "ok"); });
+      });
+
+      var checks = {
+        "p-tags":    { key: "checkTags", def: true },
+        "p-autofit": { key: "autoFit",   def: true },
+      };
+      Object.keys(checks).forEach(function(id) {
+        var cfg = checks[id];
+        var el  = document.getElementById(id);
+        if (!el) return;
+        var v = get(cfg.key);
+        el.checked = (v !== null && v !== undefined) ? (v === true || v === "true") : cfg.def;
+        el.addEventListener("change", function() { set(cfg.key, el.checked); flash("Saved", "ok"); });
+      });
+
+      var clearBtn = document.getElementById("p-clear-cache");
+      if (clearBtn) {
+        clearBtn.addEventListener("click", function() {
+          var n = 0;
+          try {
+            var branch = Components.classes["@mozilla.org/preferences-service;1"]
+              .getService(Components.interfaces.nsIPrefService)
+              .getBranch(NS + "geocache.");
+            branch.getChildList("", {}).forEach(function(k) {
+              try { branch.clearUserPref(k); n++; } catch(_) {}
+            });
+          } catch(e) {}
+          flash("Cache cleared (" + n + " entries)", "ok");
+        });
+      }
+    }
+
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", init);
+    } else {
+      init();
+    }
+  })();
+  ]]></script>
+</body>
+</html>

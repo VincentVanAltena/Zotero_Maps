@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Map</title>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+                 background: #f0f0f0; }
+    #map       { width: 100%; height: 100%; }
+    #zm2-loading {
+      position: absolute; top: 0; left: 0; right: 0;
+      background: rgba(47,110,181,0.88); color: #fff;
+      font-size: 13px; font-family: system-ui, sans-serif;
+      text-align: center; padding: 6px;
+      display: none; z-index: 10000;
+    }
+    #zm2-loading.visible { display: block; }
+    #zm2-nomap {
+      position: absolute; top: 50%; left: 50%;
+      transform: translate(-50%,-50%);
+      background: #fff; border: 1px solid #ccc; border-radius: 8px;
+      padding: 20px 28px; font-family: system-ui, sans-serif;
+      font-size: 13px; color: #333; text-align: center;
+      box-shadow: 0 2px 12px rgba(0,0,0,.15); display: none; z-index: 9999;
+      max-width: 340px;
+    }
+    #zm2-nomap.visible { display: block; }
+    #zm2-nomap code { background: #f5f5f5; border-radius: 3px; padding: 1px 5px;
+                      font-size: 12px; color: #c62828; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div id="zm2-loading">Loading items…</div>
+  <div id="zm2-nomap">
+    <strong>&#x1F4E6; Leaflet not bundled yet</strong><br><br>
+    Run the repackage script to add the Leaflet library:<br><br>
+    <code>bash repackage.sh</code><br><br>
+    Then reinstall the XPI in Zotero.
+  </div>
+
+  <!--
+    Scripts are injected dynamically below so we can detect the placeholder
+    and fall back to CDN if needed (useful during development / first run).
+  -->
+  <script>
+  (function() {
+    "use strict";
+
+    // ── Script loader ──────────────────────────────────────────────────────────
+    // Loads CSS / JS sequentially; returns a Promise.
+    function loadCSS(href) {
+      return new Promise(function(resolve) {
+        var l = document.createElement("link");
+        l.rel = "stylesheet"; l.href = href;
+        l.onload = resolve; l.onerror = resolve; // resolve even on error
+        document.head.appendChild(l);
+      });
+    }
+
+    function loadJS(src) {
+      return new Promise(function(resolve, reject) {
+        var s = document.createElement("script");
+        s.src = src;
+        s.onload  = resolve;
+        s.onerror = reject;
+        document.body.appendChild(s);
+      });
+    }
+
+    // Detect whether a script/CSS URL loaded real content (> 200 bytes)
+    function probeURL(url) {
+      return fetch(url, { method: "HEAD" })
+        .then(function(r) {
+          var cl = parseInt(r.headers.get("content-length") || "0", 10);
+          return r.ok && cl > 200;
+        })
+        .catch(function() { return false; });
+    }
+
+    var LOCAL_BASE = "chrome://zotero-maps2/content/leaflet/";
+    var CDN_BASE_L  = "https://unpkg.com/leaflet@1.9.4/dist/";
+    var CDN_BASE_MC = "https://unpkg.com/leaflet.markercluster@1.5.3/dist/";
+    var CDN_BASE_H  = "https://unpkg.com/leaflet-heat@0.2.0/dist/";
+
+    // ── Bootstrap sequence ─────────────────────────────────────────────────────
+    async function bootstrap() {
+      // Probe the local leaflet.js to see if it's the real file
+      var localOk = await probeURL(LOCAL_BASE + "leaflet.js").catch(function(){ return false; });
+
+      var css1, css2a, css2b, js1, js2, js3;
+
+      if (localOk) {
+        // Use locally bundled files (normal installed state)
+        css1  = LOCAL_BASE + "leaflet.css";
+        css2a = LOCAL_BASE + "MarkerCluster.css";
+        css2b = LOCAL_BASE + "MarkerCluster.Default.css";
+        js1   = LOCAL_BASE + "leaflet.js";
+        js2   = LOCAL_BASE + "leaflet.markercluster.js";
+        js3   = LOCAL_BASE + "leaflet-heat.js";
+      } else {
+        // Fall back to CDN (development / placeholder state)
+        css1  = CDN_BASE_L  + "leaflet.css";
+        css2a = CDN_BASE_MC + "MarkerCluster.css";
+        css2b = CDN_BASE_MC + "MarkerCluster.Default.css";
+        js1   = CDN_BASE_L  + "leaflet.js";
+        js2   = CDN_BASE_MC + "leaflet.markercluster.js";
+        js3   = CDN_BASE_H  + "leaflet-heat.js";
+      }
+
+      // Load CSS (parallel)
+      await Promise.all([loadCSS(css1), loadCSS(css2a), loadCSS(css2b)]);
+
+      // Load JS sequentially (markercluster + heat depend on L)
+      try {
+        await loadJS(js1);
+        await loadJS(js2);
+        await loadJS(js3);
+        startMap();
+      } catch(e) {
+        document.getElementById("zm2-nomap").classList.add("visible");
+        console.error("Zotero Maps 2: failed to load Leaflet", e);
+      }
+    }
+
+    bootstrap();
+
+    // ── All map logic — runs after Leaflet is loaded ───────────────────────────
+    function startMap() {
+
+      var _map      = null;
+      var _baseTile = null;
+      var _clusters = null;
+      var _heat     = null;
+      var _markers  = null;
+      var _overlays = {};
+
+      var BASEMAPS = {
+        osm:          { url:"https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", attr:"© OpenStreetMap", z:19 },
+        osm_hot:      { url:"https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png", attr:"© OSM HOT", z:19 },
+        carto_light:  { url:"https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", attr:"© CARTO", z:19 },
+        carto_dark:   { url:"https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png", attr:"© CARTO", z:19 },
+        stamen_toner: { url:"https://stamen-tiles.a.ssl.fastly.net/toner/{z}/{x}/{y}.png", attr:"Stamen Design", z:18 },
+        stamen_wc:    { url:"https://stamen-tiles.a.ssl.fastly.net/watercolor/{z}/{x}/{y}.jpg", attr:"Stamen Design", z:16 },
+        nl_kadaster:  { url:"https://service.pdok.nl/brt/achtergrondkaart/wmts/v2_0/standaard/EPSG:3857/{z}/{x}/{y}.png", attr:"© Kadaster", z:19 },
+        esri_imagery: { url:"https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", attr:"© ESRI", z:19 },
+      };
+
+      function initMap() {
+        if (_map) return;
+        _map = L.map("map", { center:[20,0], zoom:2, zoomControl:true });
+        zm2SwitchBasemap("osm");
+      }
+
+      // ── Public API ─────────────────────────────────────────────────────────
+
+      window.zm2Render = function(mode, items) {
+        if (!_map) initMap();
+        _clearLayers();
+        document.getElementById("zm2-loading").classList.add("visible");
+
+        if (mode === "heatmap") {
+          var pts = items.map(function(d){ return [d.coords[0], d.coords[1], 1]; });
+          _heat = L.heatLayer(pts, { radius:25, blur:15, maxZoom:17 });
+          _heat.addTo(_map);
+        } else if (mode === "clusters") {
+          _clusters = L.markerClusterGroup({ chunkedLoading:true, maxClusterRadius:60 });
+          items.forEach(function(d){ _clusters.addLayer(_mkMarker(d)); });
+          _clusters.addTo(_map);
+        } else {
+          _markers = L.layerGroup();
+          items.forEach(function(d){ _mkMarker(d).addTo(_markers); });
+          _markers.addTo(_map);
+        }
+
+        if (items.length > 0) {
+          try {
+            _map.fitBounds(
+              L.latLngBounds(items.map(function(d){ return d.coords; })).pad(0.15),
+              { maxZoom:12 }
+            );
+          } catch(e) {}
+        }
+
+        document.getElementById("zm2-loading").classList.remove("visible");
+      };
+
+      window.zm2SwitchBasemap = function(key) {
+        if (!_map) initMap();
+        if (_baseTile) _map.removeLayer(_baseTile);
+        var def = BASEMAPS[key] || BASEMAPS.osm;
+        _baseTile = L.tileLayer(def.url, { maxZoom:def.z||19, attribution:def.attr||"" });
+        _baseTile.addTo(_map);
+      };
+
+      window.zm2AddOverlay = function(name, geojson) {
+        if (!_map) initMap();
+        if (_overlays[name]) _map.removeLayer(_overlays[name]);
+        var layer = L.geoJSON(geojson, {
+          style: function(){ return { color:"#ff5722", weight:2, opacity:0.85, fillOpacity:0.35 }; },
+          pointToLayer: function(f, ll){
+            return L.circleMarker(ll, { radius:6, fillColor:"#ff5722", color:"#fff", weight:1, fillOpacity:0.8 });
+          },
+          onEachFeature: function(f, lyr){
+            if (f.properties) {
+              var p = Object.entries(f.properties).map(function(kv){ return "<b>"+kv[0]+":</b> "+kv[1]; }).join("<br>");
+              lyr.bindPopup(p);
+            }
+          }
+        }).addTo(_map);
+        _overlays[name] = layer;
+      };
+
+      window.zm2ToggleOverlay = function(name, vis) {
+        if (!_overlays[name]) return;
+        vis ? _map.addLayer(_overlays[name]) : _map.removeLayer(_overlays[name]);
+      };
+
+      window.zm2StyleOverlay = function(name, style) {
+        if (!_overlays[name]) return;
+        _overlays[name].setStyle({ color:style.color, fillColor:style.color });
+      };
+
+      window.zm2RemoveOverlay = function(name) {
+        if (!_overlays[name]) return;
+        _map.removeLayer(_overlays[name]);
+        delete _overlays[name];
+      };
+
+      // ── Helpers ──────────────────────────────────────────────────────────────
+
+      function _clearLayers() {
+        if (_clusters){ _map.removeLayer(_clusters); _clusters=null; }
+        if (_heat)    { _map.removeLayer(_heat);     _heat=null;     }
+        if (_markers) { _map.removeLayer(_markers);  _markers=null;  }
+      }
+
+      var _markerIcon = L.icon({
+        iconUrl: "chrome://zotero-maps2/content/icons/icon.svg",
+        iconSize: [28, 34],
+        iconAnchor: [14, 34],
+        popupAnchor: [0, -34],
+        className: "zm2-marker-icon"
+      });
+
+      function _mkMarker(d) {
+        var m = L.marker(d.coords, { icon: _markerIcon });
+        m.bindPopup(
+          "<strong style='font-size:12px;'>" + _e(d.title) + "</strong>" +
+          (d.year    ? "<br><span style='color:#888;font-size:11px;'>&#x1F4C5; " + d.year               + "</span>" : "") +
+          (d.place   ? "<br><span style='color:#888;font-size:11px;'>&#x1F4CD; " + _e(d.place)          + "</span>" : "") +
+          (d.authors ? "<br><span style='color:#888;font-size:11px;'>&#x270D;&#xFE0F; " + _e(d.authors) + "</span>" : "") +
+          "<br><button style='margin-top:5px;font-size:11px;cursor:pointer;padding:2px 8px;" +
+          "border:1px solid #ccc;border-radius:3px;background:#f5f5f5;'" +
+          " onclick=\"_zm2SelectItem(" + d.id + ")\">&#x2197; Open in Zotero</button>"
+        );
+        return m;
+      }
+
+      function _e(s) {
+        return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+      }
+
+      initMap();
+    } // end startMap()
+
+    // ── Open-in-Zotero — accessible from popup button onclick ─────────────────
+    window._zm2SelectItem = function(id) {
+      try {
+        var zw = window.parent && window.parent.document && window.parent.document._zoteroWin;
+        if (zw && zw.ZoteroPane) zw.ZoteroPane.selectItem(id);
+      } catch(e) {}
+    };
+
+  })(); // end IIFE
+  </script>
+</body>
+</html>

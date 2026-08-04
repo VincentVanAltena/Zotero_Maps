@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Zotero Maps 2</title>
+  <link rel="stylesheet" href="chrome://zotero-maps2/content/maps.css">
+</head>
+<body>
+
+  <!-- ── Toolbar (left sidebar — exact Cover Shelf structure) ─────────── -->
+  <div id="toolbar">
+
+    <!-- View mode — ORDER: Markers, Clusters, Heatmap -->
+    <span class="ctrl-label">View</span>
+
+    <button id="btn-markers" class="view-btn active" title="Show individual markers">
+      <svg viewBox="0 0 16 16"><path d="M8 1C5.8 1 4 2.8 4 5c0 3 4 9 4 9s4-6 4-9c0-2.2-1.8-4-4-4z"/><circle cx="8" cy="5" r="1.5" fill="currentColor" stroke="none"/></svg>
+      <span>Markers</span>
+    </button>
+
+    <button id="btn-clusters" class="view-btn" title="Cluster nearby markers">
+      <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="3" fill="none"/><circle cx="3" cy="4" r="2" fill="none"/><circle cx="13" cy="4" r="2" fill="none"/><circle cx="3" cy="12" r="2" fill="none"/><circle cx="13" cy="12" r="2" fill="none"/></svg>
+      <span>Clusters</span>
+    </button>
+
+    <button id="btn-heatmap" class="view-btn" title="Show density heatmap">
+      <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" opacity=".4"/><circle cx="8" cy="8" r="3.5" fill="none" opacity=".6"/><circle cx="8" cy="8" r="1.5"/></svg>
+      <span>Heatmap</span>
+    </button>
+
+    <span class="toolbar-sep"></span>
+
+    <!-- Basemap — cs-select dropdown (Cover Shelf pattern) -->
+    <span class="ctrl-label">Basemap</span>
+    <div class="cs-select" id="basemapSel" data-value="osm">
+      <button class="cs-select-btn" type="button">
+        <span class="cs-select-label">OSM Standard</span>
+        <svg viewBox="0 0 10 6"><path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>
+      </button>
+      <ul class="cs-select-list">
+        <li data-value="osm">OSM Standard</li>
+        <li data-value="osm_hot">OSM Humanitarian</li>
+        <li data-value="carto_light">Carto Light</li>
+        <li data-value="carto_dark">Carto Dark</li>
+        <li data-value="stamen_toner">Stamen Toner</li>
+        <li data-value="stamen_wc">Stamen Watercolor</li>
+        <li data-value="nl_kadaster">NL Kadaster</li>
+        <li data-value="esri_imagery">ESRI Imagery</li>
+      </ul>
+    </div>
+
+    <span class="toolbar-sep"></span>
+
+    <!-- Geocoder — cs-select dropdown (Cover Shelf pattern) -->
+    <span class="ctrl-label">Geocoder</span>
+    <div class="cs-select" id="geocoderSel" data-value="none">
+      <button class="cs-select-btn" type="button">
+        <span class="cs-select-label">None (manual)</span>
+        <svg viewBox="0 0 10 6"><path d="M1 1l4 4 4-4" stroke="currentColor" stroke-width="1.5" fill="none" stroke-linecap="round"/></svg>
+      </button>
+      <ul class="cs-select-list">
+        <li data-value="none">None (manual)</li>
+        <li data-value="nominatim">Nominatim (OSM)</li>
+        <li data-value="photon">Photon (Komoot)</li>
+      </ul>
+    </div>
+
+    <span class="toolbar-sep"></span>
+
+    <!-- Overlays -->
+    <span class="ctrl-label">Overlays</span>
+
+    <button id="importBtn" title="Import a GeoJSON overlay layer">
+      <svg viewBox="0 0 16 16"><path d="M2 10v3h12v-3M8 2v8M5 7l3 3 3-3"/></svg>
+      <span>Import GeoJSON</span>
+    </button>
+
+    <div id="overlayList">
+      <span class="overlay-empty">No layers</span>
+    </div>
+
+    <span class="toolbar-sep"></span>
+
+    <!-- Export -->
+    <span class="ctrl-label">Export</span>
+
+    <button id="exportGeoJSONBtn" title="Export current view as GeoJSON">
+      <svg viewBox="0 0 16 16"><path d="M2 10v3h12v-3M8 8V2M5 5l3-3 3 3"/></svg>
+      <span>GeoJSON</span>
+    </button>
+
+    <button id="exportWebmapBtn" title="Export as standalone webmap HTML">
+      <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none"/><path d="M8 2a10 8 0 0 0 0 12M8 2a10 8 0 0 1 0 12M2 8h12" fill="none"/></svg>
+      <span>Webmap</span>
+    </button>
+
+    <span id="statusBar" class="status-bar">Ready</span>
+
+  </div><!-- /#toolbar -->
+
+  <!-- ── Main: Leaflet map iframe ─────────────────────────────────────── -->
+  <div id="main-content">
+    <iframe id="mapFrame"
+            src="chrome://zotero-maps2/content/mapPane.html"
+            frameborder="0"></iframe>
+  </div>
+
+</body>
+</html>

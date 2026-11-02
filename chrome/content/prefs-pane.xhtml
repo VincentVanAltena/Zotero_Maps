@@ -52,6 +52,16 @@
     </html:div>
   </html:div>
 
+  <!-- Migration -->
+  <html:div style="margin-bottom:18px;">
+    <html:span style="display:block; font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:#888; margin:0 0 8px;">Migrate coordinates</html:span>
+    <html:div style="display:flex; align-items:center; gap:10px;">
+      <html:label style="flex:0 0 190px; font-size:13px;">Convert geo:/lat: to GeoJSON Point</html:label>
+      <html:button id="zm2-migrate" style="padding:4px 12px; font-size:12px; cursor:pointer; border:1px solid #ccc; border-radius:4px; background:#f5f5f5;">Run migration</html:button>
+    </html:div>
+    <html:p style="font-size:11px; color:#888; margin:5px 0 0 200px;">Updates all items in your library that have legacy coordinate syntax in their Extra field.</html:p>
+  </html:div>
+
   <!-- Cache -->
   <html:div style="margin-bottom:18px;">
     <html:span style="display:block; font-size:10px; text-transform:uppercase; letter-spacing:.06em; color:#888; margin:0 0 8px;">Cache</html:span>

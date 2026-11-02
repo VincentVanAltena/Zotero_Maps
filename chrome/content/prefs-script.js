@@ -35,7 +35,6 @@
 
   function initForm() {
     var selects = {
-      "zm2-engine":  { key: "mapEngine",   def: "leaflet"  },
       "zm2-view":    { key: "defaultView",  def: "clusters" },
       "zm2-geocoder":{ key: "geocoder",     def: "none"     },
     };
@@ -67,6 +66,26 @@
       el.addEventListener("change", function () { setPref(cfg.key, String(el.checked)); flash("Saved", true); });
     });
 
+    var migrateBtn = document.getElementById("zm2-migrate");
+    if (migrateBtn) {
+      migrateBtn.addEventListener("click", async function () {
+        migrateBtn.disabled = true;
+        migrateBtn.textContent = "Running…";
+        try {
+          var result = await globalThis.ZoteroMaps2?.migrateGeoSyntax();
+          if (result) {
+            flash("Migration done: " + result.updated + " updated, " + result.skipped + " already GeoJSON", true);
+          } else {
+            flash("Migration not available", false);
+          }
+        } catch(e) {
+          flash("Migration error: " + e.message, false);
+        }
+        migrateBtn.disabled = false;
+        migrateBtn.textContent = "Run migration";
+      });
+    }
+
     var clearBtn = document.getElementById("zm2-clear-cache");
     if (clearBtn) {
       clearBtn.addEventListener("click", function () {
@@ -86,7 +105,7 @@
 
   // Wacht op pane DOM via MutationObserver
   var obs = new MutationObserver(function (_, o) {
-    if (document.getElementById("zm2-engine")) {
+    if (document.getElementById("zm2-geocoder")) {
       o.disconnect();
       initForm();
     }
@@ -94,7 +113,7 @@
   obs.observe(document.documentElement, { childList: true, subtree: true });
 
   // Check meteen voor het geval de DOM er al is
-  if (document.getElementById("zm2-engine")) {
+  if (document.getElementById("zm2-geocoder")) {
     obs.disconnect();
     initForm();
   }

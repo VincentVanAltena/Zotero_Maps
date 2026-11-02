@@ -26,6 +26,8 @@ function startup({ id, version, rootURI }, reason) {
     scripts:  [rootURI + "chrome/content/prefs-script.js"],
   });
   _setDefaultPrefs();
+  // Expose public API
+  globalThis.ZoteroMaps2 = { migrateGeoSyntax: _migrateGeoSyntax };
   for (let win of Services.wm.getEnumerator("navigator:browser")) _addMenuAndToolbar(win);
 }
 
@@ -266,54 +268,96 @@ async function _loadItems(zoteroWin, mapsWin) {
   _renderMap(bdoc, mode);
 }
 
+// ── Geo field helpers ──────────────────────────────────────────────────────────
+
+// Format [lat, lon] as GeoJSON Point string
+function _toGeoJSONPoint(lat, lon) {
+  return '{"type": "Point", "coordinates": [' + lon + ', ' + lat + ']}';
+}
+
+// Format bbox [xmin,ymin,xmax,ymax] as GeoJSON Polygon string
+function _bboxToGeoJSONPolygon(xmin, ymin, xmax, ymax) {
+  return '{"type": "Polygon", "coordinates": [[[' +
+    xmin+','+ymin+'],['+xmax+','+ymin+'],['+xmax+','+ymax+'],['+xmin+','+ymax+'],['+xmin+','+ymin+
+  ']]]}';
+}
+
+// Parse GeoJSON Point from text → [lat, lon] or null
+function _parseGeoJSONPoint(text) {
+  if (!text) return null;
+  const m = text.match(/\{\s*"type"\s*:\s*"Point"\s*,\s*"coordinates"\s*:\s*\[\s*([+-]?\d+\.?\d*(?:e[+-]?\d+)?)\s*,\s*([+-]?\d+\.?\d*(?:e[+-]?\d+)?)\s*\]/i);
+  if (!m) return null;
+  const lon = +m[1], lat = +m[2];
+  if (!_vLL([lat, lon])) return null;
+  return [lat, lon];
+}
+
+// Parse bbox: [...] from text → {xmin,ymin,xmax,ymax} or null
+function _parseBbox(text) {
+  if (!text) return null;
+  const m = text.match(/\bbbox\s*:\s*\[\s*([+-]?\d+\.?\d*)\s*,\s*([+-]?\d+\.?\d*)\s*,\s*([+-]?\d+\.?\d*)\s*,\s*([+-]?\d+\.?\d*)\s*\]/i);
+  if (!m) return null;
+  return { xmin: +m[1], ymin: +m[2], xmax: +m[3], ymax: +m[4] };
+}
+
+// Build updated Extra field: remove legacy lines, keep everything else,
+// ensure exactly one Point and/or one Polygon at the bottom.
+function _rebuildExtra(extra, pointStr, polygonStr) {
+  const lines = extra.split("\n").filter(line => {
+    const t = line.trim();
+    // Remove legacy geo/lat/coordinates lines
+    if (_parseGeo(t)) return false;
+    // Remove bbox lines (will be replaced by Polygon)
+    if (_parseBbox(t)) return false;
+    // Remove existing GeoJSON Point/Polygon (will be re-appended)
+    if (t.match(/^\{\s*"type"\s*:\s*"(?:Point|Polygon)"/i)) return false;
+    return true;
+  });
+  const base = lines.join("\n").trimEnd();
+  const appended = [pointStr, polygonStr].filter(Boolean).join("\n");
+  return (base ? base + "\n" : "") + appended;
+}
+
 // ── Coordinate extraction ──────────────────────────────────────────────────────
 
-// Try to read coordinates from a per-item GeoJSON file named
-// <ZoteroID>_<PublisherPlace>.json stored alongside the item's attachments.
 async function _extractCoordsFromGeoJSON(item) {
   try {
     const place = String(item.getField?.("place") || "")
       .trim().replace(/[/\\:*?"<>|]/g, "_").replace(/\s+/g, "_");
     const filename = item.id + (place ? "_" + place : "") + ".json";
-
-    // Look for an attachment whose path ends with our filename
     const attachments = item.getAttachments ? item.getAttachments() : [];
     for (const attID of attachments) {
       const att = await Zotero.Items.getAsync(attID);
       if (!att) continue;
       const attPath = att.getFilePath?.();
       if (!attPath) continue;
-      // Build candidate path in same directory as attachment
       const dir = attPath.substring(0, Math.max(attPath.lastIndexOf("/"), attPath.lastIndexOf("\\")) + 1);
-      const candidatePath = dir + filename;
       try {
-        const text = await IOUtils.readUTF8(candidatePath);
+        const text = await IOUtils.readUTF8(dir + filename);
         const gj = JSON.parse(text);
-        // Accept FeatureCollection or single Feature or Point geometry
         let coords = null;
-        if (gj.type === "FeatureCollection" && gj.features?.length) {
-          coords = gj.features[0].geometry?.coordinates;
-        } else if (gj.type === "Feature") {
-          coords = gj.geometry?.coordinates;
-        } else if (gj.type === "Point") {
-          coords = gj.coordinates;
-        }
+        if (gj.type === "FeatureCollection" && gj.features?.length) coords = gj.features[0].geometry?.coordinates;
+        else if (gj.type === "Feature") coords = gj.geometry?.coordinates;
+        else if (gj.type === "Point") coords = gj.coordinates;
         if (coords && coords.length >= 2) {
           const lat = +coords[1], lon = +coords[0];
           if (_vLL([lat, lon])) return [lat, lon];
         }
-      } catch(_) {} // file not found or unreadable — continue
+      } catch(_) {}
     }
-  } catch(e) {
-    Zotero.debug("[ZoteroMaps2] GeoJSON probe error: " + e);
-  }
+  } catch(e) { Zotero.debug("[ZoteroMaps2] GeoJSON probe error: " + e); }
   return null;
 }
 
 function _extractCoords(item) {
   const extra = String(item.getField?.("extra") || "");
-  let c = _parseGeo(extra);
+  // 1. GeoJSON Point (canonical)
+  let c = _parseGeoJSONPoint(extra);
   if (c) return c;
+  // 2. Legacy geo:/lat:/coordinates: syntax
+  c = _parseGeo(extra);
+  if (c) return c;
+  // 3. Tags
   try { for (const t of (item.getTags?.() || [])) { c = _parseGeo(String(t.tag || "")); if (c) return c; } } catch(_) {}
   return null;
 }
@@ -341,7 +385,7 @@ function _extractYear(item) {
 // ── Geocoding ──────────────────────────────────────────────────────────────────
 
 async function _ensureCoords(item) {
-  // 1. Per-item GeoJSON file (ZoteroID_PublisherPlace.json)
+  // 1. Per-item GeoJSON file
   const gj = await _extractCoordsFromGeoJSON(item); if (gj) return gj;
   // 2. Extra field / Tags
   const ex = _extractCoords(item); if (ex) return ex;
@@ -350,7 +394,18 @@ async function _ensureCoords(item) {
   if (gc==="none") return null;
   const place = String(item.getField?.("place")||"").trim(); if (!place) return null;
   const res = await _geocode(place, gc); if (!res) return null;
-  try { const e=String(item.getField?.("extra")||"").trim(); item.setField("extra",(e?e+"\n":"")+"geo: "+res[0]+", "+res[1]); await item.saveTx(); } catch(_) {}
+  // Only write if no GeoJSON Point already present (prevents double-write on repeated renders)
+  try {
+    const existing = String(item.getField?.("extra")||"");
+    if (!_parseGeoJSONPoint(existing)) {
+      const bbox = _parseBbox(existing);
+      const polygonStr = bbox ? _bboxToGeoJSONPolygon(bbox.xmin, bbox.ymin, bbox.xmax, bbox.ymax) : null;
+      const pointStr = _toGeoJSONPoint(res[0], res[1]);
+      item.setField("extra", _rebuildExtra(existing, pointStr, polygonStr));
+      await item.saveTx();
+      Zotero.debug("[ZoteroMaps2] saved GeoJSON Point to Extra for item " + item.id);
+    }
+  } catch(e) { Zotero.debug("[ZoteroMaps2] could not save to Extra: " + e); }
   return res;
 }
 
@@ -369,6 +424,49 @@ async function _geocode(place, engine) {
     try { Zotero.Prefs.set(ck,JSON.stringify([lat,lon]),true); } catch(_) {}
     return [lat,lon];
   } catch(e) { return null; }
+}
+
+// Migrate legacy geo:/lat:/coordinates: and bbox: [...] to GeoJSON Point/Polygon syntax.
+// ZoteroMaps2.migrateGeoSyntax()
+async function _migrateGeoSyntax() {
+  Zotero.debug("[ZoteroMaps2] starting geo syntax migration…");
+  const items = await Zotero.Items.getAll(Zotero.Libraries.userLibraryID);
+  let updated = 0, skipped = 0;
+  for (const item of items) {
+    if (!item.isRegularItem?.()) continue;
+    const extra = String(item.getField?.("extra")||"");
+    const hasPoint   = !!_parseGeoJSONPoint(extra);
+    const hasBbox    = !!_parseBbox(extra);
+    const hasLegacy  = !!_parseGeo(extra);
+    // Already fully migrated: has Point (or no coords at all) and no bbox/legacy left
+    if (hasPoint && !hasBbox && !hasLegacy) { skipped++; continue; }
+    // Nothing to migrate
+    if (!hasPoint && !hasBbox && !hasLegacy) { skipped++; continue; }
+    // Determine Point string: keep existing GeoJSON Point, or convert legacy
+    let pointStr = null;
+    if (hasPoint) {
+      // Re-extract to normalise formatting
+      const c = _parseGeoJSONPoint(extra);
+      pointStr = _toGeoJSONPoint(c[0], c[1]);
+    } else if (hasLegacy) {
+      const c = _parseGeo(extra);
+      if (c) pointStr = _toGeoJSONPoint(c[0], c[1]);
+    }
+    // Determine Polygon string from bbox
+    let polygonStr = null;
+    if (hasBbox) {
+      const b = _parseBbox(extra);
+      if (b) polygonStr = _bboxToGeoJSONPolygon(b.xmin, b.ymin, b.xmax, b.ymax);
+    }
+    try {
+      item.setField("extra", _rebuildExtra(extra, pointStr, polygonStr));
+      await item.saveTx();
+      updated++;
+      Zotero.debug("[ZoteroMaps2] migrated item " + item.id);
+    } catch(e) { Zotero.debug("[ZoteroMaps2] migration error item " + item.id + ": " + e); }
+  }
+  Zotero.debug("[ZoteroMaps2] migration complete: " + updated + " updated, " + skipped + " skipped");
+  return { updated, skipped };
 }
 
 // ── Map rendering ──────────────────────────────────────────────────────────────
@@ -464,61 +562,128 @@ async function _exportGeoJSON(bdoc, zoteroWin) {
 }
 
 async function _exportWebmap(bdoc, zoteroWin) {
-  _setStatus(bdoc,"Building webmap…");
-  const features=[];
-  for (const item of (bdoc._zm2Items||[])) {
+  _setStatus(bdoc, "Building webmap…");
+  const features = [];
+  for (const item of (bdoc._zm2Items || [])) {
     if (!item.isRegularItem?.()) continue;
-    const coords=_extractCoords(item); if (!coords) continue;
-    features.push({type:"Feature",geometry:{type:"Point",coordinates:[coords[1],coords[0]]},
-      properties:{zoteroItemID:item.id,zoteroKey:item.key,title:String(item.getField?.("title")||"[no title]"),
-        year:_extractYear(item),place:String(item.getField?.("place")||""),authors:String(item.getField?.("firstCreator")||"")}});
+    const coords = await _ensureCoords(item);
+    if (!coords) continue;
+    features.push({
+      type: "Feature",
+      geometry: { type: "Point", coordinates: [coords[1], coords[0]] },
+      properties: {
+        zoteroItemID: item.id,
+        zoteroKey:    item.key,
+        title:        String(item.getField?.("title") || "[no title]"),
+        year:         _extractYear(item),
+        place:        String(item.getField?.("place") || ""),
+        authors:      String(item.getField?.("firstCreator") || ""),
+      }
+    });
   }
-  const dataJSON=JSON.stringify({type:"FeatureCollection",features},null,2);
-  await _saveFile(_buildWebmapHTML(dataJSON),"zotero-maps-webmap.html",zoteroWin);
-  _setStatus(bdoc,"Webmap exported ("+features.length+" items)");
+  const dataJSON = JSON.stringify({ type: "FeatureCollection", features }, null, 2);
+  await _saveFile(_buildWebmapHTML(dataJSON), "zotero-maps-webmap.html", zoteroWin);
+  _setStatus(bdoc, "Webmap exported (" + features.length + " items)");
 }
 
 function _buildWebmapHTML(dataJSON) {
   return `<!DOCTYPE html>
-<html lang="en"><head><meta charset="UTF-8"><title>Zotero Maps 2</title>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Zotero Maps 2 — Export</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css"/>
 <link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css"/>
-<style>*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;display:flex;flex-direction:column;height:100vh}
-#tb{display:flex;align-items:center;gap:6px;padding:5px 12px;background:#2f6eb5;color:#fff;font-size:13px;flex-shrink:0}
-#tb h1{margin:0;font-size:14px}
-#tb button{font-size:11px;padding:2px 10px;border:1px solid rgba(255,255,255,.4);border-radius:4px;background:rgba(255,255,255,.15);color:#fff;cursor:pointer}
-#map{flex:1}#st{font-size:10px;color:#888;padding:2px 8px;background:#fafafa;border-top:1px solid #eee;flex-shrink:0}
-</style></head><body>
-<div id="tb"><h1>&#x1F5FA;&#xFE0F; Zotero Maps 2</h1>
-<button onclick="setM('markers')">&#x1F4CD; Markers</button>
-<button onclick="setM('clusters')">&#x1F535; Clusters</button>
-<button onclick="setM('heatmap')">&#x1F525; Heatmap</button>
-<span style="flex:1"></span>
-<select onchange="swBm(this.value)" style="font-size:11px;padding:2px;">
-<option value="osm">OSM</option><option value="carto">Carto Light</option><option value="dark">Carto Dark</option>
-</select></div>
-<div id="map"></div><div id="st">Loaded</div>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;display:flex;flex-direction:column;height:100vh}
+#tb{display:flex;align-items:center;gap:8px;padding:5px 12px;background:#2f6eb5;color:#fff;font-size:13px;flex-shrink:0}
+#tb h1{margin:0;font-size:14px;font-weight:600}
+#tb button{font-size:11px;padding:3px 11px;border:1px solid rgba(255,255,255,.4);border-radius:4px;
+  background:rgba(255,255,255,.15);color:#fff;cursor:pointer}
+#tb button.active{background:rgba(255,255,255,.35)}
+#map{flex:1}
+#st{font-size:11px;color:#888;padding:3px 10px;background:#fafafa;border-top:1px solid #eee;flex-shrink:0}
+</style>
+</head>
+<body>
+<div id="tb">
+  <h1>&#x1F5FA;&#xFE0F; Zotero Maps</h1>
+  <button id="bm" onclick="setM('markers')" class="active">&#x1F4CD; Markers</button>
+  <button id="bc" onclick="setM('clusters')">&#x1F535; Clusters</button>
+  <span style="flex:1"></span>
+  <select onchange="swBm(this.value)" style="font-size:11px;padding:3px 6px;border-radius:4px;border:none;">
+    <option value="carto_light">Carto Light</option>
+    <option value="carto_dark">Carto Dark</option>
+  </select>
+</div>
+<div id="map"></div>
+<div id="st">Loading…</div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
-<script src="https://unpkg.com/leaflet-heat@0.2.0/dist/leaflet-heat.js"></script>
 <script>
 const D=${dataJSON};
-const BM={osm:"https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",carto:"https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",dark:"https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"};
-let map=L.map("map",{center:[20,0],zoom:2}),tile=L.tileLayer(BM.osm,{maxZoom:19,attribution:"OSM"}).addTo(map);
-let mode="clusters",cg,hl,ml;
+const BM={
+  carto_light:"https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png",
+  carto_dark: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
+};
+const map=L.map("map",{center:[20,0],zoom:2});
+let tile=L.tileLayer(BM.carto_light,{maxZoom:19,attribution:"\\u00A9 CARTO / \\u00A9 OpenStreetMap"}).addTo(map);
+let mode="markers",cg,ml;
+
 function render(){
-  if(cg)map.removeLayer(cg);if(hl)map.removeLayer(hl);if(ml)map.removeLayer(ml);
-  const it=D.features; document.getElementById("st").textContent=it.length+" items";
-  if(mode==="heatmap"){hl=L.heatLayer(it.map(f=>[f.geometry.coordinates[1],f.geometry.coordinates[0],1]),{radius:25,blur:15}).addTo(map);}
-  else if(mode==="clusters"){cg=L.markerClusterGroup({chunkedLoading:true});it.forEach(f=>{const[lo,la]=f.geometry.coordinates,p=f.properties;L.marker([la,lo]).bindPopup("<b>"+(p.title||"?")+"</b>"+(p.year?"<br>"+p.year:"")).addTo(cg);});cg.addTo(map);}
-  else{ml=L.layerGroup();it.forEach(f=>{const[lo,la]=f.geometry.coordinates,p=f.properties;L.marker([la,lo]).bindPopup("<b>"+(p.title||"?")+"</b>").addTo(ml);});ml.addTo(map);}
+  if(cg){map.removeLayer(cg);cg=null;}
+  if(ml){map.removeLayer(ml);ml=null;}
+  const it=D.features;
+  document.getElementById("st").textContent=it.length+" items";
+  document.getElementById("bm").className=mode==="markers"?"active":"";
+  document.getElementById("bc").className=mode==="clusters"?"active":"";
+  if(mode==="clusters"){
+    cg=L.markerClusterGroup({chunkedLoading:true,maxClusterRadius:60});
+    it.forEach(f=>{
+      const[lo,la]=f.geometry.coordinates,p=f.properties;
+      L.marker([la,lo]).bindPopup(
+        "<strong>"+(p.title||"?")+"</strong>"+
+        (p.year?"<br><small>&#x1F4C5; "+p.year+"</small>":"")+
+        (p.place?"<br><small>&#x1F4CD; "+p.place+"</small>":"")+
+        (p.authors?"<br><small>&#x270D;&#xFE0F; "+p.authors+"</small>":"")
+      ).addTo(cg);
+    });
+    cg.addTo(map);
+  } else {
+    ml=L.layerGroup();
+    it.forEach(f=>{
+      const[lo,la]=f.geometry.coordinates,p=f.properties;
+      L.marker([la,lo]).bindPopup(
+        "<strong>"+(p.title||"?")+"</strong>"+
+        (p.year?"<br><small>&#x1F4C5; "+p.year+"</small>":"")+
+        (p.place?"<br><small>&#x1F4CD; "+p.place+"</small>":"")+
+        (p.authors?"<br><small>&#x270D;&#xFE0F; "+p.authors+"</small>":"")
+      ).addTo(ml);
+    });
+    ml.addTo(map);
+  }
 }
+
 function setM(m){mode=m;render();}
-function swBm(k){map.removeLayer(tile);tile=L.tileLayer(BM[k]||BM.osm,{maxZoom:19,attribution:"OSM"}).addTo(map);}
+function swBm(k){
+  map.removeLayer(tile);
+  tile=L.tileLayer(BM[k]||BM.carto_light,{maxZoom:19,attribution:"\\u00A9 CARTO / \\u00A9 OpenStreetMap"}).addTo(map);
+}
+
 render();
-if(D.features.length){try{map.fitBounds(L.latLngBounds(D.features.map(f=>[f.geometry.coordinates[1],f.geometry.coordinates[0]])).pad(0.1),{maxZoom:10});}catch(_){}}
-</script></body></html>`;
+if(D.features.length){
+  try{
+    map.fitBounds(
+      L.latLngBounds(D.features.map(f=>[f.geometry.coordinates[1],f.geometry.coordinates[0]])).pad(0.1),
+      {maxZoom:10}
+    );
+  }catch(_){}
+}
+</script>
+</body>
+</html>`;
 }
 
 // Returns the correct window reference for nsIFilePicker.init in Zotero 9

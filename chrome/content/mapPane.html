@@ -91,7 +91,6 @@
       // or matchMedia prefers-color-scheme: dark. Checked once on init; refreshed via zm2SetTheme.
       function _isDark() {
         try {
-          // Zotero sets data-color-scheme on the top-level document
           var topDoc = window.parent && window.parent.document;
           if (topDoc) {
             var scheme = topDoc.documentElement.getAttribute("data-color-scheme")
@@ -104,12 +103,20 @@
       }
 
       var BASEMAPS = {
-        carto_light: { url:"https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", attr:"© CARTO / © OpenStreetMap", z:19 },
-        carto_dark:  { url:"https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",  attr:"© CARTO / © OpenStreetMap", z:19 },
+        light: {
+          url: "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+          attr: "Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ",
+          z: 16
+        },
+        dark: {
+          url: "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+          attr: "Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ",
+          z: 16
+        },
       };
 
       function _themeKey() {
-        return _isDark() ? "carto_dark" : "carto_light";
+        return _isDark() ? "dark" : "light";
       }
 
       function initMap() {
@@ -152,9 +159,13 @@
 
       window.zm2SwitchBasemap = function(key) {
         if (!_map) initMap();
-        if (_baseTile) _map.removeLayer(_baseTile);
-        var def = BASEMAPS[key] || BASEMAPS.carto_light;
-        _baseTile = L.tileLayer(def.url, { maxZoom:def.z||19, attribution:def.attr||"" });
+        if (_baseTile)
+          _map.removeLayer(_baseTile);
+        var def = BASEMAPS[key] || BASEMAPS.light;
+        _baseTile = L.tileLayer(def.url, {
+          maxZoom: def.z || 16,
+          attribution: def.attr || ""
+        });
         _baseTile.addTo(_map);
       };
 
